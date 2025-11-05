@@ -8,31 +8,53 @@ except ImportError:
     sys.stderr.write("python-can missing. Install: pip3 install python-can\n")
     sys.exit(1)
 
+# Goal of this program:
+# Connect a udp port to a virtual can port.
+
+
 def parse_csv(line: str):
     """
     Expected CSV shape (matches many ESP32 examples):
       type,format,id,length,d0,d1,d2,d3,d4,d5,d6,d7
-    e.g. "Data frame,Extended,419360256,8,00,11,22,33,44,55,66,77"
-    Only id,length and up to 8 data bytes are required; type/format are ignored apart from ext detection.
+    e.g. "Data frame","Extended",0x18f00400,8,0x00,0x00,0x00,0x00,0x40,0x00,
     """
-    parts = [p.strip() for p in line.split(",")]
+    # split, trim, and strip quotes on every token
+    parts = [p.strip().strip('"') for p in line.strip().split(",")]
     if len(parts) < 4:
         raise ValueError("CSV needs at least: type,format,id,length")
+
     _, fmt, rid_s, dlc_s, *data_hex = parts
-    # ID: allow hex or decimal
-    rid_s = rid_s.replace('"', '').strip()
-    if rid_s.lower().startswith("0x"):
-        rid = int(rid_s, 16)
-    else:
-        rid = int(rid_s)
+
+    # ID: allow hex (0x...) or decimal
+    rid = int(rid_s, 16) if rid_s.lower().startswith("0x") else int(rid_s)
 
     dlc = int(dlc_s)
-    if dlc < 0 or dlc > 8:
+    if not (0 <= dlc <= 8):
         raise ValueError("DLC out of range")
-    data_hex = data_hex[:dlc] + ["00"]*(max(0, 8 - len(data_hex)))
-    data = bytes(int(b, 16) for b in data_hex[:8])
-    is_ext = (fmt.lower().startswith("ext")) or (rid > 0x7FF)
-    return rid, data[:dlc], is_ext, False  # rtr always false for J1939
+
+    # Clean data bytes: drop empty ones (handles trailing comma), strip 0x
+    cleaned = []
+    for b in data_hex:
+        b = b.strip()
+        if not b:
+            continue
+        if b.lower().startswith("0x"):
+            b = b[2:]
+        if len(b) == 1:
+            b = "0" + b  # normalize single nibble like '4' -> '04'
+        cleaned.append(b)
+
+    # Pad with zeros if fewer than DLC, clamp to DLC and 8
+    if len(cleaned) < dlc:
+        cleaned += ["00"] * (dlc - len(cleaned))
+    cleaned = cleaned[:min(dlc, 8)]
+
+    data = bytes(int(x, 16) for x in cleaned)
+
+    # Extended frame if format says so or ID > 11-bit
+    is_ext = fmt.lower().startswith("ext") or (rid > 0x7FF)
+    return rid, data, is_ext, False
+
 
 def parse_line(s: str):
     s = s.strip()
