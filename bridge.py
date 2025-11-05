@@ -20,7 +20,12 @@ def parse_csv(line: str):
         raise ValueError("CSV needs at least: type,format,id,length")
     _, fmt, rid_s, dlc_s, *data_hex = parts
     # ID: allow hex or decimal
-    rid = int(rid_s, 16) if rid_s.lower().startswith("0x") else int(rid_s)
+    rid_s = rid_s.replace('"', '').strip()
+    if rid_s.lower().startswith("0x"):
+        rid = int(rid_s, 16)
+    else:
+        rid = int(rid_s)
+
     dlc = int(dlc_s)
     if dlc < 0 or dlc > 8:
         raise ValueError("DLC out of range")
